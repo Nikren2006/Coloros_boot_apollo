@@ -12,6 +12,7 @@ Other useful sources:
 
 ## How to build
 
+### GitHub Actions
 1. Fork this repo
 2. Go to Actions → Build Kernel
 3. Click "Run workflow"
@@ -21,6 +22,25 @@ Other useful sources:
    - KernelSU: `None` or `KernelSU`
    - Build type: `Release` or `Dev`
 5. Download the zip from Actions artifacts
+
+### Termux (local build)
+1. Install Termux from F-Droid
+2. Install dependencies:
+   ```bash
+   pkg update && pkg install -y proot-distro git curl wget zip python jq
+   ```
+3. Run the build script:
+   ```bash
+   bash build-termux.sh
+   ```
+4. The script will automatically set up Ubuntu in proot, download toolchains, build the kernel, and package the zip.
+5. Output zip will be in `~/apollo_kernel_build/`
+
+Environment variables (optional):
+- `DEVICE` - target device (default: `apollo`)
+- `SYSTEM` - `AOSP` or `MIUI` (default: `AOSP`)
+- `KSU` - `None` or `KernelSU` (default: `None`)
+- `BUILD_TYPE` - `Release` or `Dev` (default: `Release`)
 
 ## Flash
 
