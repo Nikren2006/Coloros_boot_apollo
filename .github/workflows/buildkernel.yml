@@ -42,6 +42,14 @@ on:
         options:
           - 'Release'
           - 'Dev'
+      pack_type:
+        description: 'Packaging type'
+        required: true
+        type: choice
+        default: 'AnyKernel3'
+        options:
+          - 'AnyKernel3'
+          - 'boot.img'
 
 permissions:
   contents: write
@@ -54,6 +62,7 @@ jobs:
       SYSTEM: ${{ github.event.inputs.system }}
       KSU: ${{ github.event.inputs.ksu }}
       BUILD_TYPE: ${{ github.event.inputs.build_type }}
+      PACK_TYPE: ${{ github.event.inputs.pack_type }}
       WORKDIR: ${{ github.workspace }}
       KERNEL_SOURCE: ${{ github.workspace }}/kernel
       TOOLCHAIN: ${{ github.workspace }}/toolchain
@@ -179,7 +188,15 @@ jobs:
             exit 1
           fi
 
+      - name: 🏷️ Set build metadata
+        run: |
+          COMMIT=$(git -C $KERNEL_SOURCE rev-parse --short=6 HEAD)
+          DATE=$(date +%Y%m%d)
+          echo "COMMIT=$COMMIT" >> $GITHUB_ENV
+          echo "DATE=$DATE" >> $GITHUB_ENV
+
       - name: 📦 Package AnyKernel3 zip
+        if: ${{ env.PACK_TYPE != 'boot.img' }}
         run: |
           cd $WORKDIR
           git clone https://github.com/osm0sis/AnyKernel3.git --depth=1 ak3
@@ -188,15 +205,38 @@ jobs:
 
           cp $KERNEL_SOURCE/out/arch/arm64/boot/Image ./
 
-          COMMIT=$(git -C $KERNEL_SOURCE rev-parse --short=6 HEAD)
-          DATE=$(date +%Y%m%d)
           ZIP="${DEVICE}_${SYSTEM}_${KSU}_${DATE}_${COMMIT}_${BUILD_TYPE}.zip"
 
           zip -r "$ZIP" .
           mv "$ZIP" $WORKDIR/
 
+      - name: 📦 Package boot.img
+        if: ${{ env.PACK_TYPE == 'boot.img' }}
+        run: |
+          cd $WORKDIR
+          
+          mkdir -p ramdisk
+          touch ramdisk/.backup
+          (cd ramdisk && find . | cpio -o -H newc | gzip) > ramdisk.cpio.gz
+          
+          mkbootimg \
+            --kernel $KERNEL_SOURCE/out/arch/arm64/boot/Image \
+            --ramdisk ramdisk.cpio.gz \
+            --cmdline "console=ttyMSM0,115200n8 androidboot.hardware=qcom androidboot.console=ttyMSM0" \
+            --pagesize 4096 \
+            --base 0x00000000 \
+            --kernel_offset 0x00008000 \
+            --ramdisk_offset 0x02000000 \
+            --tags_offset 0x00000100 \
+            -o boot.img
+          
+          BOOT="${DEVICE}_${SYSTEM}_${KSU}_${DATE}_${COMMIT}_${BUILD_TYPE}_boot.img"
+          mv boot.img "$BOOT"
+
       - name: 📤 Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: kernel-${{ github.event.inputs.device }}
-          path: ${{ github.workspace }}/*.zip
+          path: |
+            ${{ github.workspace }}/*.zip
+            ${{ github.workspace }}/*.img

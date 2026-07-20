@@ -15,16 +15,21 @@ Other useful sources:
 1. Fork this repo
 2. Go to Actions → Build Kernel
 3. Click "Run workflow"
-4. Select options:
-   - Device: `apollo`
-   - System: `AOSP` (for ColorOS) or `MIUI`
-   - KernelSU: `None` or `KernelSU`
-   - Build type: `Release` or `Dev`
-5. Download the zip from Actions artifacts
+ 4. Select options:
+    - Device: `apollo`
+    - System: `AOSP` (for ColorOS) or `MIUI`
+    - KernelSU: `None` or `KernelSU`
+    - Build type: `Release` or `Dev`
+    - Pack type: `AnyKernel3` (flashable zip) or `boot.img` (raw boot image)
+ 5. Download the artifact from Actions
 
 ## Flash
 
-Flash the zip via recovery (TWRP) or KernelFlasher app.
+- **AnyKernel3**: Flash the zip via recovery (TWRP) or KernelFlasher app.
+- **boot.img**: Flash via fastboot:
+  ```bash
+  fastboot flash boot boot_*.img
+  ```
 
 ## ColorOS Port context
 
