@@ -1,0 +1,202 @@
+name: Build Kernel for Apollo (MI 10T/Pro)
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: 'Target device'
+        required: true
+        type: choice
+        default: 'apollo'
+        options:
+          - 'apollo'
+          - 'alioth'
+          - 'lmi'
+          - 'umi'
+          - 'cmi'
+          - 'cas'
+          - 'thyme'
+          - 'munch'
+          - 'psyche'
+      system:
+        description: 'Target system'
+        required: true
+        type: choice
+        default: 'AOSP'
+        options:
+          - 'AOSP'
+          - 'MIUI'
+      ksu:
+        description: 'KernelSU variant'
+        required: true
+        type: choice
+        default: 'None'
+        options:
+          - 'None'
+          - 'KernelSU'
+      build_type:
+        description: 'Build type'
+        required: true
+        type: choice
+        default: 'Release'
+        options:
+          - 'Release'
+          - 'Dev'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      DEVICE: ${{ github.event.inputs.device }}
+      SYSTEM: ${{ github.event.inputs.system }}
+      KSU: ${{ github.event.inputs.ksu }}
+      BUILD_TYPE: ${{ github.event.inputs.build_type }}
+      WORKDIR: ${{ github.workspace }}
+      KERNEL_SOURCE: ${{ github.workspace }}/kernel
+      TOOLCHAIN: ${{ github.workspace }}/toolchain
+
+    steps:
+      - name: 📢 Build info
+        run: |
+          echo "Device: ${DEVICE}"
+          echo "System: ${SYSTEM}"
+          echo "KernelSU: ${KSU}"
+          echo "Build type: ${BUILD_TYPE}"
+
+      - name: 🚀 Maximize build space
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 8192
+          temp-reserve-mb: 2048
+          swap-size-mb: 8192
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+
+      - name: 📦 Install dependencies
+        run: |
+          sudo apt update && sudo apt upgrade -y
+          sudo apt install -y \
+            bc binutils-dev bison build-essential ca-certificates ccache cmake curl file flex \
+            git libelf-dev libssl-dev make ninja-build python3-dev texinfo u-boot-tools xz-utils \
+            zlib1g-dev libncurses-dev wget zip cpio python3 python3-pip tree gcc clang lld llvm jq
+
+      - name: ⚙️ Setup ccache
+        run: |
+          mkdir -p ~/.cache
+          ccache --max-size=4G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+          echo "CCACHE_DIR=$HOME/.cache" >> $GITHUB_ENV
+
+      - name: 📥 Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache
+          key: ccache-apollo-${{ hashFiles('**/Makefile') }}
+          restore-keys: |
+            ccache-apollo-
+
+      - name: 📥 Clone kernel source
+        run: |
+          git clone https://github.com/Danda420/kernel_xiaomi_sm8250.git --depth=1 -b bpf $KERNEL_SOURCE
+
+      - name: 📥 Download toolchain
+        run: |
+          mkdir -p "$TOOLCHAIN/clang"
+          mkdir -p "$TOOLCHAIN/gcc64"
+          mkdir -p "$TOOLCHAIN/gcc32"
+
+          cd "$TOOLCHAIN/clang"
+          wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -O clang.tar.gz
+          tar -xzf clang.tar.gz
+          rm clang.tar.gz
+
+          cd "$TOOLCHAIN/gcc64"
+          git init
+          git remote add origin https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git
+          git fetch --depth 1 origin
+          git checkout FETCH_HEAD
+
+          cd "$TOOLCHAIN/gcc32"
+          git init
+          git remote add origin https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git
+          git fetch --depth 1 origin
+          git checkout FETCH_HEAD
+
+      - name: ⚙️ Configure kernel
+        run: |
+          cd $KERNEL_SOURCE
+          export PATH="$TOOLCHAIN/clang/bin:$PATH"
+
+          MAKE_ARGS="ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=$TOOLCHAIN/gcc64/bin/aarch64-linux-android- \
+            CROSS_COMPILE_COMPAT=$TOOLCHAIN/gcc32/bin/arm-linux-androideabi- \
+            CROSS_COMPILE_ARM32=$TOOLCHAIN/gcc32/bin/arm-linux-androideabi- \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            LD=ld.lld HOSTLD=ld.lld \
+            KCFLAGS=-Wno-error \
+            O=out"
+
+          if [ "$SYSTEM" == "AOSP" ]; then
+            bash aosp.sh $DEVICE
+          fi
+
+          make $MAKE_ARGS -j$(nproc) vendor/${DEVICE}_defconfig
+
+          if [ "$KSU" == "KernelSU" ]; then
+            scripts/config --file out/.config -e KSU
+            scripts/config --file out/.config -e KSU_MANUAL_HOOK
+            scripts/config --file out/.config -e OVERLAY_FS_REDIRECT_DIR
+            scripts/config --file out/.config -e OVERLAY_FS_INDEX
+          fi
+
+      - name: 🔨 Build kernel
+        run: |
+          cd $KERNEL_SOURCE
+          export PATH="$TOOLCHAIN/clang/bin:$PATH"
+
+          MAKE_ARGS="ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=$TOOLCHAIN/gcc64/bin/aarch64-linux-android- \
+            CROSS_COMPILE_COMPAT=$TOOLCHAIN/gcc32/bin/arm-linux-androideabi- \
+            CROSS_COMPILE_ARM32=$TOOLCHAIN/gcc32/bin/arm-linux-androideabi- \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            LD=ld.lld HOSTLD=ld.lld \
+            KCFLAGS=-Wno-error \
+            O=out"
+
+          make $MAKE_ARGS -j$(nproc) 2>&1 | tee build.log
+
+          if [ -f out/arch/arm64/boot/Image ]; then
+            echo "✅ Build successful"
+          else
+            echo "❌ Build failed"
+            tail -n 100 build.log
+            exit 1
+          fi
+
+      - name: 📦 Package AnyKernel3 zip
+        run: |
+          cd $WORKDIR
+          git clone https://github.com/osm0sis/AnyKernel3.git --depth=1 ak3
+          cd ak3
+          rm -rf .github README.md
+
+          cp $KERNEL_SOURCE/out/arch/arm64/boot/Image ./
+
+          COMMIT=$(git -C $KERNEL_SOURCE rev-parse --short=6 HEAD)
+          DATE=$(date +%Y%m%d)
+          ZIP="${DEVICE}_${SYSTEM}_${KSU}_${DATE}_${COMMIT}_${BUILD_TYPE}.zip"
+
+          zip -r "$ZIP" .
+          mv "$ZIP" $WORKDIR/
+
+      - name: 📤 Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ github.event.inputs.device }}
+          path: ${{ github.workspace }}/*.zip
